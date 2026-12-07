@@ -19,6 +19,7 @@
       <button id="choose-recon" aria-pressed="true">对比重建</button>
       <button id="choose-prior" aria-pressed="false">从先验生成</button>
       <a class="learned-link" href="./learned-prior/">学习先验（拓展）</a>
+      <a class="learned-link" href="./latent-diffusion/">潜空间扩散与 CFG 探索（题 6–8）</a>
     </div>
     <div id="recon-panel">
       <form id="recon-form">
@@ -67,6 +68,7 @@
     <p>用每张图的后验均值重建。PSNR、SSIM 越高越好。细节误差衡量原图和重建图相对各自 3 × 3 局部均值的偏差之差，在 0–255 色阶上取平均绝对值，越小越好。</p>
     <table><thead><tr><th scope="col">潜变量尺寸</th><th scope="col">参数量</th><th scope="col">PSNR<br>（dB）↑</th><th scope="col">SSIM ↑</th><th scope="col">细节误差 ↓</th></tr></thead><tbody id="metrics"></tbody></table>
     <p><strong>题目五选定本轮的 16 × 16 × 4 VAE，供题目六使用。</strong>在同一批 10,000 张测试图上，16 × 16 的每张图都有更低的细节误差，车窗细线也更接近原图。每张图用 1,024 个潜变量保留这些细节；8 × 8 的压缩对照每张用 256 个。</p>
+    <p style="margin-top:10px">后续实验（直接复用本页 16 × 16 解码器）：<a href="./latent-diffusion/">进入题目 6–8 与强 CFG 评估探索（像素 vs 潜空间、压缩率消融、浏览器同种子四路生成与四份 PDF 报告）</a>。</p>
   </section>
   <section class="measurements" aria-labelledby="report-heading">
     <h2 id="report-heading">报告与复现</h2>

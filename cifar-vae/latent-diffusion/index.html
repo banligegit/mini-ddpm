@@ -1,0 +1,566 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f4ee">
+  <title>潜空间扩散与强 CFG 评估探索（题 6–8）· Mini DDPM</title>
+  <link rel="stylesheet" href="../style.css?v=best-2">
+  <link rel="stylesheet" href="./style.css?v=task678-3">
+</head>
+<body>
+<main>
+  <header>
+    <nav aria-label="项目导航">
+      <span><a href="../">← 原图与 VAE 重建（题 5）</a> · <a href="../learned-prior/">学习先验（8×8 拓展）</a> · <a href="../../">手写数字生成器</a></span>
+      <a href="https://github.com/banligegit/mini-ddpm/tree/main/cifar_vae/latent_diffusion">导出与核验源码</a>
+    </nav>
+    <h1>潜空间扩散与强 CFG 评估假象探索</h1>
+    <p class="lead">承接题目 5 选定的 16 × 16 × 4 冻结 VAE（<code>best-decoder16.onnx</code>），本页串联展示<strong>题目 6–8 完整实验脉络</strong>与<strong>题目 8 拓展探索</strong>：从像素空间与潜空间的效率—画质边界、压缩率与 KL 正则错位、类别条件生成 50 张错例人工复核，到拆解强引导下“分类命中率虚高而画质过曝坍缩”的色彩捷径假象，并在浏览器内实时对比四路同种子采样方案。</p>
+    <div class="jump-nav" aria-label="页面章节跳转">
+      <span>章节导航：</span>
+      <a href="#live-lab">浏览器实时四路对比</a>
+      <a href="#task6-7">题 6–7：像素/潜空间与压缩率</a>
+      <a href="#task8">题 8：条件生成与 50 错例复核</a>
+      <a href="#task8-ext">题 8 拓展：评估假象与采样干预</a>
+      <a href="#reports">四份 PDF 实验报告下载</a>
+    </div>
+  </header>
+
+  <section id="live-lab" class="lab-box" aria-labelledby="lab-heading">
+    <span class="section-tag">交互实验 · 浏览器内 ONNX Runtime Web 实时推理</span>
+    <h2 id="lab-heading">同一初始噪声下的四路条件生成与 4×4 拼图检验</h2>
+    <p>加载题目 8 的 16,000 步 EMA 条件扩散模型（<code>cond-16x16.onnx</code>，815,652 参数，含类别嵌入），并直接复用题目 5 的 <code>16 × 16</code> VAE 解码器。四列严格共享同一份 <code>1 × 4 × 16 × 16</code> 初始高斯噪声、同一目标类别与 20 步确定性 DDIM 时间表，实时统计每张生成图的<strong>极端像素饱和率</strong>（RGB ≤ 5 或 ≥ 250 占比，真实 CIFAR-10 测试集为 3.55%）。</p>
+
+    <form id="lab-form" class="lab-controls">
+      <label for="target-class">目标类别
+        <select id="target-class">
+          <option value="0" selected>0 · 飞机</option>
+          <option value="1">1 · 汽车</option>
+          <option value="2">2 · 鸟</option>
+          <option value="3">3 · 猫</option>
+          <option value="4">4 · 鹿</option>
+          <option value="5">5 · 狗</option>
+          <option value="6">6 · 蛙</option>
+          <option value="7">7 · 马</option>
+          <option value="8">8 · 船</option>
+          <option value="9">9 · 卡车</option>
+        </select>
+      </label>
+      <label for="seed-input">随机种子
+        <input id="seed-input" type="number" min="0" max="4294967295" step="1" value="46182" required>
+      </label>
+      <label for="peak-scale">峰值引导强度 s
+        <select id="peak-scale">
+          <option value="6" selected>s = 6.0（标准强引导）</option>
+          <option value="8">s = 8.0（极端过引导区）</option>
+          <option value="4">s = 4.0（均衡甜点区）</option>
+          <option value="3">s = 3.0（10k-FID 最优点）</option>
+        </select>
+      </label>
+      <button type="submit" id="run-btn" class="action">在浏览器中同种子对比生成</button>
+      <button type="button" id="random-seed-btn" class="btn-secondary">随机换种子</button>
+      <button type="button" id="shuffle-btn" class="btn-secondary" aria-pressed="false">4×4 拼图打乱视角：关</button>
+    </form>
+
+    <div class="presets" aria-label="典型同种子样例快捷切换">
+      <span>样例（从 5 类 × 8 个种子共 40 组候选中挑出，s=6 过曝较明显，不代表平均水平）：</span>
+      <button type="button" class="preset-btn" data-cls="0" data-seed="46182" data-scale="6">页面种子 46182 · 飞机（s=6 饱和 98.2%）</button>
+      <button type="button" class="preset-btn" data-cls="8" data-seed="46182" data-scale="6">页面种子 46182 · 船（s=6 饱和 21.5%）</button>
+      <button type="button" class="preset-btn" data-cls="6" data-seed="2028" data-scale="6">页面种子 2028 · 蛙（s=6 饱和 32.9%）</button>
+    </div>
+
+    <progress id="lab-progress" aria-label="四路 DDIM 采样进度" max="20" value="0"></progress>
+    <div class="status-row">
+      <span id="lab-status" role="status" aria-live="polite">当前展示页面种子 46182（0 · 飞机）的同噪声四路预览。注意：网页用 JavaScript 随机数生成初始噪声，与实验报告中 PyTorch 的同编号种子不是同一份噪声，因此单张结果不能与报告表格逐张对应；表格数字均为大样本统计。</span>
+      <output id="lab-timing"></output>
+    </div>
+
+    <div class="four-grid">
+      <figure class="mode-card">
+        <div class="mode-head">
+          <span id="title-s6">恒定引导 s = 6.0</span>
+          <span id="sat-s6" class="sat-badge sat-high">饱和 98.2%</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="canvas-s6" width="32" height="32" aria-label="标准恒定强引导生成图像"></canvas>
+          <div id="overlay-s6" class="shuffle-grid-overlay" hidden></div>
+        </div>
+        <figcaption class="mode-meta">
+          <strong>基线强引导：</strong>前 8 步低信噪比将条件差值放大 7.5–157 倍。<br>
+          保留集 FID 72.51 · 正向 R20 87.6% · 反向 CAS 47.2%
+        </figcaption>
+      </figure>
+
+      <figure class="mode-card">
+        <div class="mode-head">
+          <span id="title-late_2to6">前弱后强 2(8)→6(12)</span>
+          <span id="sat-late_2to6" class="sat-badge sat-ok">饱和 6.7%</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="canvas-late_2to6" width="32" height="32" aria-label="前弱后强递增调度生成图像"></canvas>
+          <div id="overlay-late_2to6" class="shuffle-grid-overlay" hidden></div>
+        </div>
+        <figcaption class="mode-meta">
+          <strong>避开高噪锁定区：</strong>前 8 步降为 s = 2，避免高噪区条件差值被放大。<br>
+          保留集 FID 55.63 · 正向 R20 89.8% · 反向 CAS <strong>56.6%</strong>
+        </figcaption>
+      </figure>
+
+      <figure class="mode-card">
+        <div class="mode-head">
+          <span id="title-apg_x0">APG + x̂₀ (s = 6.0)</span>
+          <span id="sat-apg_x0" class="sat-badge sat-ok">饱和 0.0%</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="canvas-apg_x0" width="32" height="32" aria-label="去噪正交投影与重标定生成图像"></canvas>
+          <div id="overlay-apg_x0" class="shuffle-grid-overlay" hidden></div>
+        </div>
+        <figcaption class="mode-meta">
+          <strong>单图去过曝：</strong>剔除平行径向分量（η=0）并对齐 x̂₀ 标准差（φ=0.5）。<br>
+          保留集饱和率 <strong>2.26%</strong> · CAS 仅 49.5%（未解早期坍缩）
+        </figcaption>
+      </figure>
+
+      <figure class="mode-card highlight">
+        <div class="mode-head">
+          <span id="title-synergy">2→6 + APG + x̂₀</span>
+          <span id="sat-synergy" class="sat-badge sat-ok">饱和 0.0%</span>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="canvas-synergy" width="32" height="32" aria-label="前弱后强与正交重标定协同生成图像"></canvas>
+          <div id="overlay-synergy" class="shuffle-grid-overlay" hidden></div>
+        </div>
+        <figcaption class="mode-meta">
+          <strong>时序 + 几何协同：</strong>同时兼顾低饱和、类别保真与类内覆盖。<br>
+          保留集 <strong>FD-DINO 28.81</strong> · DINO 82.4% · CAS 56.5%
+        </figcaption>
+      </figure>
+    </div>
+
+    <p class="table-note" style="margin-top:10px">各卡片下方的 FID、命中率、FD-DINO 等数字是 <code>s = 6</code>、实验端保留集（3 个种子 × 10,000 张）的统计均值，反向 CAS 为独立 50,000 张合成集（种子 76182）× 3 个分类器训练种子的均值，均不随上方单张结果或所选 <code>s</code> 变化；每卡片右上角（窄屏标题下方）的饱和率徽章才是当前这一张图的实时计算值。</p>
+
+    <div class="callout-strip">
+      <strong>为什么提供“4×4 拼图打乱视角”？</strong>点击上方“4×4 拼图打乱视角”可将四张 <code>32 × 32</code> 图像同步切成 16 个 <code>8 × 8</code> 小块随机重排——物体几何轮廓被彻底打碎后，<code>s = 6.0</code> 因类别专属底色被放大，在实验端用 ResNet-20 评测时，生成图打乱后的准确率约为真实图打乱后的 <strong>1.501×</strong>（均衡 2,000 张，95% 区间 [1.407, 1.601]），说明分类器可能借助局部颜色。这里的打乱只是直观演示，并非分类器评测。
+    </div>
+  </section>
+
+  <section id="task6-7" class="measurements" aria-labelledby="t67-heading">
+    <span class="section-tag">基础实验一 · 题目 6 与题目 7</span>
+    <h2 id="t67-heading">从像素空间到潜空间，以及潜空间压缩率的边界</h2>
+    <p>在进入条件生成之前，题目 6 与题目 7 固定同一套 45,000 张训练划分、~81.4 万参数两级下采样去噪 U-Net 与 20 步确定性 DDIM，先回答两个底层选型问题：<strong>先压缩再扩散省了多少显存与时间？把潜空间再压缩 4 倍到 8 × 8 会不会更好？</strong></p>
+
+    <div class="tab-bar" role="tablist" aria-label="题目 6 与题目 7 切换">
+      <button type="button" role="tab" id="tab-t6" aria-controls="panel-t6" aria-selected="true">题目 6：RGB 像素 vs 16×16 潜空间</button>
+      <button type="button" role="tab" id="tab-t7" aria-controls="panel-t7" aria-selected="false">题目 7：16×16 vs 8×8 潜空间与 5 档 β 扫描</button>
+    </div>
+
+    <div id="panel-t6" role="tabpanel" aria-labelledby="tab-t6">
+      <div class="prose">
+        <p>冻结题目 5 的 <code>16 × 16 × 4</code> VAE（505,159 参数，测试重建 PSNR 38.16 dB），取后验均值 μ 并乘训练集全局系数 <code>1.01464</code> 对齐单位方差。实验按<strong>“同样训练时间”</strong>（VAE 前置 15 min 成本在题 6–8 多任务间复用摊销）与<strong>“同样更新步数”</strong>双口径对比，并在 8k–16k 节点用 <strong>10,000 张样本 × 3 采样种子</strong>消除 1k-FID 的小样本偏置（真实图 1k vs 9k 对照底噪达 31.87 分，生成模型 1k vs 10k 差约 22.5–25.3 分）：</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>比较口径与评测指标</th>
+              <th>RGB 像素扩散（32×32×3）</th>
+              <th>16×16 潜空间扩散（16×16×4）</th>
+              <th class="note-col">结论与取舍解读</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>相近时间 · 前期（约 101 s / 4k 步，1k-FID ↓）</td>
+              <td>137.27（102.8 s）</td>
+              <td><strong>117.60</strong>（100.6 s）</td>
+              <td class="note-col">时间受限时潜空间收敛显著更快（领先约 20 分）</td>
+            </tr>
+            <tr>
+              <td>相近时间 · 中期（约 198 s，1k-FID ↓）</td>
+              <td>104.4（线性插值）</td>
+              <td><strong>103.81</strong>（197.8 s）</td>
+              <td class="note-col">两条路径在 200 s 附近基本追平</td>
+            </tr>
+            <tr>
+              <td>同样时间 · 后期（327.2 s，10k-FID ↓）</td>
+              <td><strong>66.75</strong>（12k/16k 间插值近似）</td>
+              <td>72.52 ± 0.31（16k 实测）</td>
+              <td class="note-col">充足时间下 RGB 反超潜空间约 5.8 分</td>
+            </tr>
+            <tr>
+              <td>同样样本 · 8k 步（10k-FID / 3 训练种子）</td>
+              <td><strong>75.84 ± 0.46</strong>（71.76 ± 3.19）</td>
+              <td>80.81 ± 0.33（81.07 ± 0.99）</td>
+              <td class="note-col">RGB 上限更优，但跨训练初始化方差更大</td>
+            </tr>
+            <tr class="row-best">
+              <td><strong>同样样本 · 16k 步（10k-FID × 3 种子 ↓）</strong></td>
+              <td><strong>64.73 ± 0.41</strong>（p=1.2：<strong>64.01 ± 0.40</strong>）</td>
+              <td>72.52 ± 0.31（p=1 最优）</td>
+              <td class="note-col">充分训练后 RGB 无条件画质上限领先约 8.5 分</td>
+            </tr>
+            <tr>
+              <td>训练峰值显存 / 无干扰训练吞吐（BF16）</td>
+              <td>336 MiB / 3,387 图/s</td>
+              <td><strong>110 MiB / 4,364 图/s</strong></td>
+              <td class="note-col">潜空间显存降至 <strong>1/3</strong>，训练吞吐提升 29%</td>
+            </tr>
+            <tr>
+              <td>端到端生成 64 张耗时（20 步 DDIM，FP32）</td>
+              <td>0.140 s（约 458 图/s）</td>
+              <td><strong>0.063 s</strong>（含解码，约 <strong>1,012 图/s</strong>）</td>
+              <td class="note-col">端到端采样提速 <strong>2.2 倍</strong>（前置 VAE 训练 15.0 min）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="two-figs">
+        <figure class="fig-block">
+          <img src="./assets/task6-quality-ext.png" alt="题目 6 像素空间与 16x16 潜空间 FID 随累计训练时间变化曲线" loading="lazy">
+          <figcaption>
+            <strong class="fig-title">图 6.1　双阶段 FID–训练时间曲线（左：500–8k 步 1k-FID；右：8k–16k 步 10k-FID ± std）</strong>
+            <ul class="fig-points">
+              <li><strong>前期（~101 s / 4k 步）：</strong>16×16 潜空间（绿线）收敛更快，1k-FID 领先 RGB 像素（棕线）约 20 分（117.60 vs 137.27）。</li>
+              <li><strong>中后期（~200 s → 327.2 s）：</strong>1k-FID 曲线在 ~200 s 处追平；按无偏 10k-FID（右图），RGB 在 8k 步已领先约 5 分，到 327.2 s 竖线处进一步反超约 5.8 分。</li>
+            </ul>
+            <p class="fig-takeaway"><strong>结论：</strong>时间或显存受限时选 16×16 潜空间（显存省 2/3、推理快 2.2 倍）；追求极限无条件画质且预算充足时选 RGB 像素空间。</p>
+          </figcaption>
+        </figure>
+        <figure class="fig-block">
+          <img src="./assets/task6-unfiltered-12.png" alt="题目 6 同噪声种子 26102 前 12 张未筛选生成对比" loading="lazy">
+          <figcaption>
+            <strong class="fig-title">图 6.2　同种子未筛选样本对照（#0–#11，种子 26102）</strong>
+            <ul class="fig-points">
+              <li><strong>压缩几乎无损：</strong>第 2 行 16×16 VAE 重建与第 1 行原图高度贴合（如 #11 卡车车厢竖线依旧锐利，测试集 PSNR 38.16 dB）。</li>
+              <li><strong>8k vs 入选（16k 配最优时间表：RGB p=1.2，潜空间 p=1）：</strong>同噪声下主体轮廓整体一致，16k 的 FID 收益主要体现在更干净的局部锐度与整体分布校准。</li>
+            </ul>
+            <p class="fig-takeaway"><strong>结论：</strong>16×16 潜空间落后 RGB 并非 VAE 像素重建丢细节所致，主要源于潜空间先验建模难度及噪声调度适配。</p>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+
+    <div id="panel-t7" role="tabpanel" aria-labelledby="tab-t7" hidden>
+      <div class="prose">
+        <p>题目 7 在相同 U-Net 参数量（814,244）下对比 <code>16 × 16 × 4</code>（1,024 维）与 <code>8 × 8 × 4</code>（256 维，配套 VAE 748,179 参数），并在一套同架构 8 × 8 VAE 上做 <strong>5 档 KL 权重 β ∈ {10⁻⁴, 10⁻³, 3×10⁻³, 10⁻², 10⁻¹}</strong> 扫描（4k 步扩散 10k-FID）：</p>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>压缩率与 β 扫描关键对比</th>
+              <th>16×16×4（1,024 维）</th>
+              <th>8×8×4（256 维）</th>
+              <th class="note-col">机制诊断</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>官方测试集重建 PSNR ↑ / SSIM ↑</td>
+              <td><strong>38.16 dB / 0.9889</strong></td>
+              <td>27.62 dB / 0.8913</td>
+              <td class="note-col">再压缩 4 倍后高频边缘粘连（重建上限即受限）</td>
+            </tr>
+            <tr>
+              <td>4k 步（~101 s）1k-FID ↓ → 8k 步 10k-FID ↓</td>
+              <td>117.60 → <strong>80.81 ± 0.33</strong></td>
+              <td><strong>116.26</strong> → 94.42 ± 0.37</td>
+              <td class="note-col">8×8 起步略快，但 12k 后撞上信息天花板提前饱和</td>
+            </tr>
+            <tr class="row-best">
+              <td><strong>16k 步 10k-FID ↓ / 训练显存 / 64 张推理耗时</strong></td>
+              <td><strong>72.52 ± 0.31</strong> / 110 MiB / <strong>0.063 s</strong></td>
+              <td>92.51 ± 0.25 / <strong>52–53 MiB</strong> / 0.064 s</td>
+              <td class="note-col">8×8 省一半显存（训练日志 52 / 独立复测 53 MiB）但落后约 20 分 FID；未提速的原因报告中仅作推测（未做逐层 profiling）</td>
+            </tr>
+            <tr>
+              <td>5 档 β 扫描：<strong>β = 0.003</strong>（重建峰值）vs <strong>β = 0.01</strong>（生成峰值）</td>
+              <td colspan="2" style="text-align:center;">β=0.003：PSNR <strong>25.34 dB</strong>，10k-FID 107.84 ｜ β=0.01：PSNR 25.23 dB，超额峰度 <strong>0.72</strong>，10k-FID <strong>105.82</strong></td>
+              <td class="note-col"><strong>重建最优 ≠ 生成最优</strong>：β=0.01 时四通道尺度最均衡、超额峰度最低；β=0.1 时 c0/c3 通道部分坍缩，10k-FID 升至 133.20（使用全局标量缩放、未做逐通道归一化，且每档仅训 4k 步一次，0.003 与 0.01 的 2 分差距只作较强迹象）</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="two-figs">
+        <figure class="fig-block">
+          <img src="./assets/task7-quality-ext.png" alt="题目 7 16x16 与 8x8 潜空间 FID 曲线" loading="lazy">
+          <figcaption>
+            <strong class="fig-title">图 7.1　16×16 与 8×8 潜空间 FID 收敛曲线</strong>
+            <ul class="fig-points">
+              <li><strong>起步与上限分化：</strong>左图 ~101 s 内 8×8（紫线）略快于 16×16（绿线），但右图 8×8 从 12k 到 16k 仅降 0.24 分（92.74→92.51），撞上重建信息天花板提前饱和，最终落后 16×16 整整 20 分。</li>
+              <li><strong>横轴耗时口径说明：</strong>图中 8×8 累计耗时 411 s 偏长系正式训练时后台 CPU 提取 FID 特征抢占调度所致；清空干扰复测两者吞吐基本持平（4,400 vs 4,364 图/s）。</li>
+            </ul>
+            <p class="fig-takeaway"><strong>结论：</strong>8×8 仅在极端低显存场景有价值，在当前硬件上既未提速又大幅损失生成画质，因此锁定 16×16 作为题目 8 条件底座。</p>
+          </figcaption>
+        </figure>
+        <figure class="fig-block">
+          <img src="./assets/task7-beta-tradeoff.png" alt="题目 7 5 档 KL 权重 beta 重建 PSNR 与扩散 10k-FID 错位曲线" loading="lazy">
+          <figcaption>
+            <strong class="fig-title">图 7.2　5 档 KL 权重 β 下重建 PSNR（左轴青线 ↑）与 4k 扩散 10k-FID（右轴橙线 ↓）错位</strong>
+            <ul class="fig-points">
+              <li><strong>峰值错位：</strong>重建质量在 <code>β = 0.003</code> 见顶（25.34 dB），但扩散生成 10k-FID 在正则稍强的 <code>β = 0.01</code> 达到最低（105.82），此时四通道尺度最均衡、超额峰度最低（0.72）。</li>
+              <li><strong>过正则坍缩：</strong>推进到 <code>β = 0.1</code> 时 c0/c3 通道发生部分坍缩，重建与生成双双恶化（FID 飙升至 133.20）。</li>
+            </ul>
+            <p class="fig-takeaway"><strong>结论：</strong>VAE 重建最优不等于扩散生成最优；适度正则改善潜空间高斯性与通道均衡度更利于扩散去噪，过度正则则会引发通道坍缩。</p>
+          </figcaption>
+        </figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="task8" class="measurements" aria-labelledby="t8-heading">
+    <span class="section-tag">基础实验二 · 题目 8</span>
+    <h2 id="t8-heading">16×16 条件生成、CFG 帕累托权衡与诱发拓展探索的 50 张错例</h2>
+    <p>锁定 <code>16 × 16 × 4</code> 潜空间底座后，题目 8 引入类别嵌入与 <strong>15%</strong> 随机标签丢弃训练条件扩散模型（16k EMA），用双独立分类器（官方 10k 真集基准：ResNet-20 <strong>92.60%</strong>、ResNet-56 <strong>94.38%</strong>）评测 10,000 张均衡生成样本的帕累托权衡：</p>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>实验设置（N = 10,000，每类 1,000 张）</th>
+            <th>10k-FID ↓</th>
+            <th>R20 命中率 ↑</th>
+            <th>R56 命中率 ↑</th>
+            <th>最弱类（鸟）</th>
+            <th>类内距离比</th>
+            <th>极端饱和率</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>8k 基线 / s = 4（p<sub>drop</sub> = 0.15；对照 0.01 为 FID 100.22，0.30 为 74.95）</td>
+            <td>72.97</td><td>77.9%</td><td>78.1%</td><td>30.6%</td><td>0.984</td><td>13.4%</td>
+          </tr>
+          <tr>
+            <td>16k / s = 1（无额外引导）</td>
+            <td>69.53</td><td>37.1%</td><td>37.2%</td><td>12.5%</td><td>1.230</td><td><strong>3.6%</strong></td>
+          </tr>
+          <tr>
+            <td>16k / s = 2</td>
+            <td><strong>60.34</strong></td><td>65.5%</td><td>64.1%</td><td>27.1%</td><td>1.096</td><td>4.9%</td>
+          </tr>
+          <tr class="row-best">
+            <td><strong>16k / s = 4（画质与命中均衡甜点）</strong></td>
+            <td>61.35</td><td>84.7%</td><td>84.8%</td><td>51.0%</td><td>0.920</td><td>11.0%</td>
+          </tr>
+          <tr class="row-warn">
+            <td><strong>16k / s = 6（正向命中峰值，但过曝跳升）</strong></td>
+            <td>72.09</td><td><strong>87.0%</strong></td><td><strong>87.3%</strong></td><td><strong>61.4%</strong></td><td>0.885</td><td>19.1%</td>
+          </tr>
+          <tr>
+            <td>16k / s = 8（过引导退化）</td>
+            <td>85.41</td><td>85.1%</td><td>85.7%</td><td>60.6%</td><td>0.899</td><td>26.8%</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <p class="table-note">表中 8k 基线（含括号内丢弃率对照的 10k-FID）与 16k 各行均为 10,000 张均衡样本（种子 36182，批大小 128；拓展阶段批大小 256 重评存在 ≤0.01 FID / ≤0.1% 的浮点归约微差）。本表内 FID 最低为 s = 2 的 60.34，但拓展报告 PDF 表 1 的完整扫描显示 s = 3.0 的 FID 为 58.53，更低。</p>
+
+    <div class="two-figs">
+      <figure class="fig-block">
+        <img src="./assets/task8-class-switch.png" alt="题目 8 同行共享初始噪声的 5x10 类别切换网格" loading="lazy">
+        <figcaption>
+          <strong class="fig-title">图 8.1　5 × 10 同噪声类别切换网格（16k / s = 6，种子 26183）</strong>
+          <ul class="fig-points">
+            <li><strong>横向看（同行同初始噪声）：</strong>仅修改输入类别标签，同一份噪声立刻切换成对应目标，同时背景底色（如蓝天、海面、草地）也随类别大幅改写。</li>
+            <li><strong>定量印证：</strong>4×4 粗块均值色差同行（73.6）仍低于跨行（87.0），说明初始噪声保留了微弱底色延续，但语义与主色调已被强 CFG 接管。</li>
+          </ul>
+          <p class="fig-takeaway"><strong>结论：</strong>条件嵌入 + CFG 实现了强类别控制，但同时伴随显著的类别—背景底色绑定。</p>
+        </figcaption>
+      </figure>
+      <figure class="fig-block">
+        <img src="./assets/task8-failures-6.png" alt="题目 8 高混淆类别 6 张典型失败案例" loading="lazy">
+        <figcaption>
+          <strong class="fig-title">图 8.2　高混淆类别 6 张典型错例与双分类器分歧（图中 C2 即独立训练的 ResNet-56）</strong>
+          <ul class="fig-points">
+            <li><strong>错例来源多元：</strong>既包含真正画偏的猫/狗、汽车/卡车混淆（#13、#51），也包含 R20 误判而 C2（ResNet-56）判对的样本（#62、#55）。</li>
+            <li><strong>50 张随机错例人工复核：</strong>40% 为疑似分类器误判、34% 主体含糊或单色过曝、26% 已画成他类；C2 判对的 21 张中竟有 11 张人眼认不出或像他类。</li>
+          </ul>
+          <p class="fig-takeaway"><strong>结论：</strong>单一预训练分类器既会误杀正常生成图，也会把纯色过曝糊图判成“高置信正确”，成为拓展探索的直接起点。</p>
+        </figcaption>
+      </figure>
+    </div>
+
+    <div class="callout-strip warn">
+      <strong>触发拓展探索的三个反常线索：</strong>① <code>s = 4 → 8</code> 时 10k-FID 恶化到 85.41、饱和率飙至 26.8%，但 <code>s = 8</code> 下蛙/马/船/卡车四类的 R20 命中率却高达 <strong>98.0%–99.7%</strong>，反超清晰真实测试集（93.3%–95.7%）；② 确认集（1k）50 张 R20 错例中 ResNet-56 判对了 21 张，但人眼仅认出 10 张，其余 11 张里有 <strong>6 张纯色过曝或糊图</strong>与 <strong>5 张已画成他类</strong>；③ 验证集（1k）上直觉设计的“前 12 步 s=6 定大局、后 8 步 s=2 修细节”饱和率仅降 0.33 个百分点（18.87%→18.54%），命中数反而掉了 53 张。
+    </div>
+  </section>
+
+  <section id="task8-ext" class="measurements" aria-labelledby="ext-heading">
+    <span class="section-tag">研究深化 · 题目 8 拓展探索</span>
+    <h2 id="ext-heading">从“高分烂图”出发：强 CFG 色彩捷径拆解、CAS 剪刀差与去过曝采样</h2>
+    <p>围绕上述三个反常，拓展实验没有停留在表面调参，而是按<strong>“提出猜想 → 发现指标漏洞并自我修正 → 排除典型性与模糊混杂 → 反向实验与因果定位 → 独立保留集验证与划定失效边界”</strong>推进：</p>
+
+    <div class="step-cards">
+      <div class="step-card">
+        <h3>自我修正 1：相关系数 r ≠ 背景锁死</h3>
+        <p>初稿曾把 <code>s=6</code> 边缘色相关 <code>r=0.964</code> 当作锁死背景的证据；补测 <code>s=1</code> 发现本就高达 <strong>0.970</strong>。强 CFG 真正放大的是逐类色偏 Frobenius 模长：当 <code>s = 1 → 8</code> 时边缘从 <strong>0.86× 增至 3.61×</strong>，中心从 <strong>0.94× 增至 4.62×</strong>（<code>s = 6</code> 为 3.28× / 4.03×）。</p>
+      </div>
+      <div class="step-card">
+        <h3>自我修正 2：大规模冻结表征为主、ViT 为次</h3>
+        <p>拆开 9 个评估器后发现：主效应是外部大规模预训练冻结表征相对域内小集 CNN 压低捷径（<code>1.501× → 1.099×</code>），同预训练下 ViT（如纯有监督 <code>DeiT-S/16</code> <strong>1.027×</strong>）进一步贴近中性线；<code>DINOv3</code> 呈 <code>0.691×</code> 在纯真图 σ=0.6 低通滤波后同样跌至 <strong>0.602×</strong>，支持“对高频微纹理敏感”的假说。</p>
+      </div>
+      <div class="step-card">
+        <h3>自我修正 3：前 8 步高噪已锁死 86% 过曝</h3>
+        <p>系统扫描 20 步切换点 k 发现：前 8 步 <span class="formula">ᾱ<sub>t</sub> ≤ 0.0174</span>，条件差值被 <span class="formula">√(1−ᾱ<sub>t</sub>)/√ᾱ<sub>t</sub></span>（近似 <span class="formula">1/√ᾱ<sub>t</sub></span>）放大 7.5–157 倍，<code>6(8)→2(12)</code> 饱和率已达 <strong>16.24%</strong>；改用前弱后强 <code>2→6</code> 才有效。</p>
+      </div>
+    </div>
+
+    <figure class="fig-block">
+      <img src="./assets/ext-fig1-anomaly-evaluators.png" alt="图 1 色偏模长激增、纯颜色统计 MLP 探针与评估器拼图捷径比拆解" loading="lazy">
+      <figcaption>
+        <strong class="fig-title">图 9.1　强 CFG 色彩放大、纯颜色探针与评估器拼图捷径比拆解</strong>
+        <ul class="fig-points">
+          <li><strong>(a) 配色方向不变、偏离幅度飙升：</strong>右轴蓝虚线（边缘相关性 r）在 <code>s = 1</code> 就已达 0.970 且全程近乎水平，推翻“强引导才锁死配色方向”的旧看法；真正随 <code>s</code> 剧增的是左轴相对真图（1.0×）的放大倍数——边缘色偏（红线）增至 <strong>3.61×</strong>、中心色偏（橙线）增至 <strong>4.62×</strong>、过曝饱和率（紫线）飙至 <strong>7.5 倍以上</strong>。</li>
+          <li><strong>(b) 无形状纯颜色分类远超极典型真图：</strong>仅输入无边缘细节的 4×4 粗色块均值（红柱），真实集仅猜对 <strong>51.2%</strong>，专挑最标准真图也仅 <strong>65.1%–65.4%</strong>，但在 <code>s = 6</code> 生成图上高达 <strong>88.3%</strong>，排除“只是样本更典型”的解释。</li>
+          <li><strong>(c) 评估器拼图打乱捷径比分化（竖虚线 1.0× 为中性）：</strong>从域内小 CNN（R20 <strong>1.50×</strong>）换到 ImageNet 预训练 CNN（Sup-R50 <strong>1.10×</strong>）与 ViT（DeiT-S <strong>1.03×</strong>），超额捷径逐步压回中性线；而 <code>DINOv3</code> 落到 <strong>0.69×</strong> 并非单纯抗捷径——最底部的深绿三角显示，<strong>纯真图仅做 σ = 0.6 轻度模糊（无 CFG）也会跌至 0.60×</strong>，支持其打碎轮廓后对高频微纹理敏感的假说。</li>
+        </ul>
+        <p class="fig-takeaway"><strong>结论：</strong>强 CFG 把生成图的类别颜色可分性推高到远超真实图的程度，导致域内小 CNN 仅凭局部色块即可刷高分；换用大规模预训练 + ViT 可压回 1.0× 中性线，但评估潜空间平滑图时还需留意微纹理敏感性。</p>
+      </figcaption>
+    </figure>
+
+    <h3 class="subhead">正向命中率 ↑ vs 反向 CAS ↓ 的剪刀差（3 独立分类器训练种子）</h3>
+    <p>彻底掉转评估方向——<strong>仅用 50,000 张合成图从头训练 ResNet-20（独立跑 3 个分类器种子 101/102/103），再去测 10,000 张干净真实测试集</strong>（CAS）：反向 CAS 在 <code>s = 2.0</code> 最早见顶（<strong>62.24% ± 0.32%</strong>，早于 <code>s = 3.0</code> 的 FID 最低点 58.53）；<code>s = 2.0 → 6.0</code> 时正向 R20 命中率走高至 <strong>87.07%</strong>（从 65.35% 升 21.7 个百分点，<code>s = 8.0</code> 仍达 85.09%），反向 CAS 却单调跌至 <strong>47.16% ± 2.89%</strong> 与 <strong>35.27% ± 4.01%</strong>；从 <code>s = 1.0</code> 到 <code>8.0</code>，DINOv3 类内特征方差比从 0.774 单调收缩至 0.561（<code>s = 2.0</code> 为 0.731）。</p>
+
+    <figure class="fig-block">
+      <img src="./assets/ext-fig2-cas-scissors-scan.png" alt="图 2 正向命中率与反向 CAS 剪刀差及 20 步切换点扫描" loading="lazy">
+      <figcaption>
+        <strong class="fig-title">图 9.2　正向命中率 vs 反向 CAS 剪刀差（左）与 20 步 DDIM 切换点因果扫描（右）</strong>
+        <ul class="fig-points">
+          <li><strong>(a) 正向攀升与反向回落的“剪刀差”：</strong>随 <code>s</code> 超过 2，正向 R20（红虚线）与 DINOv3（蓝虚线）一路走高，但反向 CAS（绿实线，3 训种均值±SD）在 <strong><code>s = 2.0</code> 即见顶（62.2%，早于 FID 最优点 s = 3.0）</strong>，随后与类内方差比（灰点线）同步下跌且误差棒急剧拉宽；<code>s = 6</code> 处的橙倒三角（全程 <code>APG + x̂₀</code>）虽压灭过曝，CAS 仍趴在 49.5%，说明单修截断救不回早期多样性坍缩（注：恒定绿线在 s=3.6 处为 3→4 线性连线；均值 4.4 的协同绿星横坐标略右移以防遮挡紫十字）。</li>
+          <li><strong>(b) 前 8 步高噪区锁定 86% 过曝：</strong>左侧粉红底色区（<code>k ≤ 8</code>，<code>t ≥ 631</code>，<code>ᾱ<sub>t</sub> ≤ 0.017</code>，干净信号不足 1.8%），红实线 <code>6(k)→2</code> 刚过 <code>k = 8</code> 饱和率就已冲到 <strong>16.24%</strong>（占全程 <code>s = 6</code> 的 86%，扣 k=0 基线增量占比 80.8%），后半程降引导几乎无效；反过来走前弱后强 <code>2(k)→6</code>（绿实线 + 蓝虚线），避开粉红区后饱和率大降，FD-DINOv3（蓝虚线）在 <strong><code>k = 8–12</code> 走出最低谷（~29）</strong>。</li>
+        </ul>
+        <p class="fig-takeaway"><strong>结论：</strong>正向分类命中率会掩盖强引导下的模式收缩；20 步 DDIM 中前 8 步高噪区是过曝锁死的因果临界点，先弱后强（k = 8–12 切换）才能同时压低饱和率与分布距离。</p>
+      </figcaption>
+    </figure>
+
+    <h3 class="subhead">三保留测试种子（46182 / 56182 / 66182）零重调验证与“截断 vs 坍缩”剥离</h3>
+    <p>超参数（去平行投影的简化 APG <code>η = 0</code>，不含动量项；重标定 <code>φ = 0.5</code>；切点 <code>k = 8</code>）仅在调参种子 <code>36182</code> 固定，随后在 3 个全新保留测试种子（各 N = 10,000）上评测。注意表中倒数第二行<strong>全程 s = 6 的 <code>APG + x̂₀</code></strong>有两项关键现象：① 它已把极端像素截断压到真图（3.55%）以下（<strong>2.26%</strong>，画面略偏灰），但类内方差比仍停在 <strong>0.566</strong>、反向 CAS 仅 <strong>49.47%</strong>——支持强 CFG 下 CAS 偏低主因是早段模式收缩而非单纯截断过曝（该推断来自方案对比，未单独控制对比度域偏移）；② 它的 R20 拼图比反而升至 <strong>1.64×</strong>（正向 R20 达 92.73%），说明极端截断本会破坏色相，去除截断后强 CFG 的局部色彩可分性更干净地显现——<strong>去过曝 ≠ 消除色彩捷径</strong>。此外，相对等均值 <code>s = 4.4</code>（CAS 55.11%），<code>2(8)→6(12)</code> 的核心收益是在相近 CAS（56.59%）下显著外推画质—保真帕累托前沿（FID 63.34→55.63、DINO 76.2%→81.7%）：</p>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>采样方案（保留集 3 种子 × 10k 均值±SD）</th>
+            <th>FID-10k ↓</th>
+            <th>FD-DINOv3 ↓</th>
+            <th>饱和率 Sat ↓</th>
+            <th>正向 R20 / DINO ↑</th>
+            <th>反向 CAS (3训种±SD) ↑</th>
+            <th>类内方差 / 覆盖率</th>
+            <th>拼图比 R20 / DINO</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr class="row-warn">
+            <td>标准强引导 <code>s = 6.0</code></td>
+            <td>72.51 ± 0.27</td><td>34.82 ± 0.05</td><td>19.15%</td>
+            <td>87.56% / 79.79%</td><td>47.16% ± 2.89%</td><td>0.589 / 15.0%</td><td>1.49× / 0.69×</td>
+          </tr>
+          <tr>
+            <td>前强后弱 <code>6(12) → 2(8)</code>（直觉反例）</td>
+            <td>73.74 ± 0.39</td><td>35.76 ± 0.10</td><td>18.86%</td>
+            <td>82.16% / 71.19%</td><td>47.13% ± 2.08%</td><td>0.618 / 14.4%</td><td>1.38× / 0.59×</td>
+          </tr>
+          <tr>
+            <td>等均值恒定对照 <code>s = 4.4</code></td>
+            <td>63.34 ± 0.47</td><td>32.30 ± 0.09</td><td>12.57%</td>
+            <td>85.80% / 76.19%</td><td>55.11% ± 0.39%</td><td>0.629 / 16.8%</td><td>1.45× / 0.67×</td>
+          </tr>
+          <tr>
+            <td>前弱后强 <code>2(8) → 6(12)</code>（均值 4.4）</td>
+            <td>55.63 ± 0.38</td><td>29.73 ± 0.08</td><td>7.32%</td>
+            <td>89.81% / 81.68%</td><td><strong>56.59% ± 1.38%</strong></td><td>0.627 / 18.7%</td><td>1.51× / 0.82×</td>
+          </tr>
+          <tr class="row-best">
+            <td><strong>前弱后强 <code>2(12) → 6(8)</code>（分布与 FID 最优）</strong></td>
+            <td><strong>53.39 ± 0.40</strong></td><td>29.14 ± 0.08</td><td>5.18%</td>
+            <td>84.74% / 73.05%</td><td><strong>58.32% ± 0.25%</strong></td><td><strong>0.682 / 19.2%</strong></td><td>1.30× / 0.69×</td>
+          </tr>
+          <tr>
+            <td>全程 s=6 <code>APG + x̂₀ (η=0, φ=0.5)</code></td>
+            <td>63.66 ± 0.34</td><td>30.70 ± 0.07</td><td><strong>2.26%</strong></td>
+            <td><strong>92.73% / 85.24%</strong></td><td>49.47% ± 4.39%</td><td>0.566 / 18.3%</td><td>1.64× / 0.85×</td>
+          </tr>
+          <tr class="row-best">
+            <td><strong>协同组合 <code>2(8)→6(12) + APG + x̂₀</code></strong></td>
+            <td>56.22 ± 0.45</td><td><strong>28.81 ± 0.06</strong></td><td><strong>2.15%</strong></td>
+            <td>90.46% / 82.40%</td><td><strong>56.50% ± 0.35%</strong></td><td>0.618 / <strong>19.3%</strong></td><td>1.51× / 0.84×</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="table-note">表中 FID、FD-DINO、饱和率、命中率为保留种子 46182/56182/66182 各 10,000 张的均值；反向 CAS 来自另一个合成集（种子 76182，50,000 张），± 为 3 个分类器训练种子的标准差，不含采样种子波动。超参仅在调参种子 36182 上选定。</p>
+    <p class="table-note">补充跨空间对照（Seed=46182, N=10,000）：在零 VAE 纯像素条件扩散 <code>Cond-Pixel32 (16k)</code> 上，DINOv3 拼图比回到 <strong>1.06×</strong>（R20 为 1.74×），反向 CAS 同样从 56.32% 跌至 44.37%；而在新训高压缩 <code>Cond-Latent8 (16k)</code> 上，<code>APG+x̂₀</code> 虽将饱和率从 17.96% 压至 1.92%，但 R20 命中率从 63.2% 跌至 48.5%、FID 未改善（85.10→87.93）。</p>
+
+    <figure class="fig-block">
+      <img src="./assets/ext-fig3-heldout-grid.png" alt="图 3 保留测试种子 46182 跨表征空间与采样干预固定首张对比网格" loading="lazy">
+      <figcaption>
+        <strong class="fig-title">图 9.3　保留测试种子（Seed = 46182，每类固定第 1 张，零人工挑选）跨空间采样对照</strong>
+        <ul class="fig-points">
+          <li><strong>第 2–5 行（16×16 潜空间，共用同噪声，左侧副标题为三保留种子均值）：</strong>第 2 行强 CFG（<code>s = 6</code>）在飞机、猫、狗、蛙上出现明显白块/死黑/荧光色过曝；第 3 行 <code>2(8)→6(12)</code> 显著缓解过曝并将 FID 从 72.5 降至 55.6；第 4–5 行加入 <code>APG + x̂₀</code> 后饱和率压至 2.2%，色调自然但整体对比度略偏柔和。</li>
+          <li><strong>第 6–7 行（零 VAE 32×32 纯像素空间，单保留种子 46182）：</strong>即使完全移除 VAE，强 CFG 仍会产生过曝（7.5%），<code>APG + x̂₀</code> 同样将其压回 1.0%（注：此处为实验端 PyTorch 噪声，与网页 JS 实时噪声不同）。</li>
+        </ul>
+        <p class="fig-takeaway"><strong>结论：</strong>前弱后强调度与去噪空间正交重标定在潜空间和纯像素空间上均能直观消除强 CFG 过曝色块，其中协同方案在视觉自然度、语义保真与分布指标间取得最稳健的折中。</p>
+      </figcaption>
+    </figure>
+
+    <div class="callout-strip note">
+      <strong>结论适用边界与下一步研究衔接：</strong>① 当前结论建立在 CIFAR-10 <code>32 × 32</code> 条件扩散上，尚未在 256×256 ImageNet 大模型上验证外推；② 人工复核只有一人、50 张 R20 错例（未覆盖 R20 判对样本，未做多人一致性检验），只能作定性旁证；③ 去过曝采样并非普适灵药——在低维重建本身受限的 <code>8 × 8 × 4</code> 潜空间（VAE rFID 45.04）上，纯采样修正无法挽回 FID。对接视觉基础模型对齐潜空间（如 VA-VAE、VTP）的两步思路是：先扩展 <code>8 × 8</code> 的潜通道数（如 d = 16 / 32）打破低维重建上限，再引入 DINO 特征对齐损失缓解高维潜空间的扩散优化困境，从而检验能否从表征源头减少颜色捷径依赖。
+    </div>
+  </section>
+
+  <section id="reports" class="measurements" aria-labelledby="reports-heading">
+    <span class="section-tag">完整文档与可复现资产</span>
+    <h2 id="reports-heading">四份配图版实验报告（PDF）</h2>
+    <p>以下四份 PDF 为完整报告，可在线查阅或下载。PDF 中提到的原始日志、复现脚本与人工复核记录（如 <code>README_REPRODUCE.md</code>、<code>human_audit_50.json</code>）保存在作者本地，未随本页发布。</p>
+
+    <div class="report-grid">
+      <a class="report-card" href="./reports/task8-ext-cfg-shortcut.pdf">
+        <div>
+          <span class="r-tag">核心探索报告 · 3 页正文 + 1 页参考文献与附录</span>
+          <div class="r-title">题目 8 拓展：强 CFG 评估反常的捷径拆解与去过曝采样探索</div>
+          <div class="r-desc">完整呈现从错例反常出发的三次自我修正、9 评估器与真图低通滤波对照、3 训种 CAS 剪刀差、20 步切换点扫描及 3 保留种子干预验证。</div>
+        </div>
+        <div class="r-meta">打开 PDF（4 页）→</div>
+      </a>
+
+      <a class="report-card" href="./reports/task8-conditional-cfg.pdf">
+        <div>
+          <span class="r-tag">基础实验报告 · 题目 8</span>
+          <div class="r-title">CIFAR-10 类别条件生成与 CFG 分析</div>
+          <div class="r-desc">16×16 潜空间条件扩散、p<sub>drop</sub> 丢弃率消融、10k 全梯度帕累托曲线、同噪声类别切换与 50 张错例双分类器人工复核。</div>
+        </div>
+        <div class="r-meta">打开 PDF（3 页）→</div>
+      </a>
+
+      <a class="report-card" href="./reports/task7-latent-16-vs-8.pdf">
+        <div>
+          <span class="r-tag">基础实验报告 · 题目 7</span>
+          <div class="r-title">16×16 与 8×8 潜空间压缩率对比与 β 扫描</div>
+          <div class="r-desc">严格控制 81.4 万参数 U-Net 对比两种潜空间尺寸，并通过 5 档 KL 正则扫描揭示重建 PSNR 最优与扩散 FID 最优的错位机制。</div>
+        </div>
+        <div class="r-meta">打开 PDF（3 页）→</div>
+      </a>
+
+      <a class="report-card" href="./reports/task6-pixel-vs-latent.pdf">
+        <div>
+          <span class="r-tag">基础实验报告 · 题目 6</span>
+          <div class="r-title">像素空间扩散与 16×16 潜空间扩散对比</div>
+          <div class="r-desc">同样训练时间 vs 同样更新步数双口径评测、10k×3 采样种子与 3 训练种子复核、显存节省 2/3 与采样 2.2 倍提速实测。</div>
+        </div>
+        <div class="r-meta">打开 PDF（2 页）→</div>
+      </a>
+    </div>
+  </section>
+
+  <footer>
+    <span><a href="../">返回 CIFAR-10 原图与 VAE 重建</a> · <a href="https://github.com/banligegit/mini-ddpm">GitHub 仓库</a></span>
+    <span>浏览器实时推理使用 ONNX Runtime Web 1.23.2（WASM）</span>
+  </footer>
+</main>
+<script type="module" src="./app.js?v=task678-2"></script>
+</body>
+</html>
