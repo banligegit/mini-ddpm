@@ -10,6 +10,8 @@
 
 [学习先验（拓展）](https://banligegit.github.io/mini-ddpm/cifar-vae/learned-prior/)用同一份 30,000 步 EMA 潜空间扩散权重生成无条件或指定 CIFAR 类别的图片，60 次确定性 DDIM 更新后使用扩散训练时固定的 8 × 8 VAE 解码器。页面展示两组未筛选固定样本，并可在浏览器实际运行单图生成。[导出与浏览器对齐说明](cifar_vae/learned_prior/README.md)
 
+[潜空间扩散与强 CFG 评估探索（题 6–8 及拓展）](https://banligegit.github.io/mini-ddpm/cifar-vae/latent-diffusion/)直接复用本页选定的 16 × 16 × 4 VAE 解码器，串联展示题目 6（像素 vs 16 × 16 潜空间）、题目 7（16 × 16 vs 8 × 8 压缩率与 5 档 β 错位）、题目 8（类别条件 CFG 权衡与 50 错例人工复核）及题目 8 拓展（强 CFG 色彩捷径拆解、反向 CAS 剪刀差、前 8 步高噪过曝锁定与零重训采样修正），支持在浏览器内实时对同一初始噪声并行推理四路采样方案与切换 4 × 4 拼图打乱视角，并提供四份配图版 PDF 实验报告下载。[导出与浏览器对齐说明](cifar_vae/latent_diffusion/README.md)
+
 [实验报告](https://banligegit.github.io/mini-ddpm/cifar-vae/report.pdf)与[提交包](https://banligegit.github.io/mini-ddpm/cifar-vae/submission.zip)提供选型记录、训练与评估代码及两份权重。在提交包的项目根目录安装其中的依赖，以及 `onnx`、`onnxruntime`，按包内说明准备 CIFAR-10，然后运行以下命令。将最后一个参数替换成本仓库的实际路径。
 
 ```sh

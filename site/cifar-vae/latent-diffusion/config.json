@@ -1,0 +1,256 @@
+{
+  "model_name": "mini-ddpm-cifar-cond-latent16",
+  "ema_update": 16000,
+  "parameters": 815652,
+  "checkpoint_sha256": "30b29f9a21a2dfba03f6e4650722be268b2f98d7470fb02bd183a0f76bd797f5",
+  "onnx_path": "cond-16x16.onnx",
+  "onnx_sha256": "f0d1a6993fa572964297a82efaa77a833e0efad4706b367bd421339996e14ad3",
+  "onnx_bytes": 3313372,
+  "decoder_path": "../models/best-decoder16.onnx",
+  "decoder_checkpoint_sha256": "0ebb7aa8f6cc862798ecfea6f9bfc88614c73f9f928fc8e32e02b8d6b0fb5b87",
+  "decoder_onnx_sha256": "043b485cd59e6f42b1afa54e33754c6977b0f0bb8b0069d96efc7b4b806a8676",
+  "latent_scale": 1.0146438672834348,
+  "steps": 20,
+  "null_label": 10,
+  "ddim_indices": [
+    999,
+    946,
+    894,
+    841,
+    789,
+    736,
+    684,
+    631,
+    578,
+    526,
+    473,
+    421,
+    368,
+    315,
+    263,
+    210,
+    158,
+    105,
+    53,
+    0
+  ],
+  "alpha_bar": [
+    4.0358296246267855e-05,
+    0.00011449608427938074,
+    0.00030132135725580156,
+    0.0007635544170625508,
+    0.0017989050829783082,
+    0.004072629380971193,
+    0.008591602556407452,
+    0.0173820611089468,
+    0.03322884812951088,
+    0.059391479939222336,
+    0.10149719566106796,
+    0.16253533959388733,
+    0.24836839735507965,
+    0.35872507095336914,
+    0.48713022470474243,
+    0.629336416721344,
+    0.766129732131958,
+    0.8855523467063904,
+    0.966650128364563,
+    0.9998999834060669
+  ],
+  "classes": [
+    "飞机",
+    "汽车",
+    "鸟",
+    "猫",
+    "鹿",
+    "狗",
+    "蛙",
+    "马",
+    "船",
+    "卡车"
+  ],
+  "default_seed": 46182,
+  "default_class": 0,
+  "default_previews": {
+    "s6": {
+      "image": "./assets/preview-s6.png",
+      "saturation_pct": 98.21
+    },
+    "late_2to6": {
+      "image": "./assets/preview-late_2to6.png",
+      "saturation_pct": 6.74
+    },
+    "apg_x0": {
+      "image": "./assets/preview-apg_x0.png",
+      "saturation_pct": 0.0
+    },
+    "synergy": {
+      "image": "./assets/preview-synergy.png",
+      "saturation_pct": 0.0
+    }
+  },
+  "fixture_seed": 46182,
+  "fixture_class": 8,
+  "modes": {
+    "s6": {
+      "label": "标准强引导 s = 6.0",
+      "guidance": 6.0,
+      "schedule": [
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "eta": 1.0,
+      "rescale_phi": 0.0
+    },
+    "late_2to6": {
+      "label": "前弱后强 2(8)→6(12)",
+      "guidance": 6.0,
+      "schedule": [
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "eta": 1.0,
+      "rescale_phi": 0.0
+    },
+    "apg_x0": {
+      "label": "正交重标定 APG + x̂₀",
+      "guidance": 6.0,
+      "schedule": [
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "eta": 0.0,
+      "rescale_phi": 0.5
+    },
+    "synergy": {
+      "label": "协同组合 2→6 + APG + x̂₀",
+      "guidance": 6.0,
+      "schedule": [
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        2.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0,
+        6.0
+      ],
+      "eta": 0.0,
+      "rescale_phi": 0.5
+    }
+  },
+  "input_shape": [
+    1,
+    4,
+    16,
+    16
+  ],
+  "dynamic_batch": true,
+  "python_fp32_ort_max_abs": {
+    "step0_eps_uncond_max": 1.9073486328125e-06,
+    "step0_eps_cond_max": 2.86102294921875e-06,
+    "s6_universal_vs_pt_max": 3.409385681152344e-05,
+    "s6_latent_ort_max": 3.680959343910217e-05,
+    "s6_rgb_ort_max": 7.748603820800781e-06,
+    "late_2to6_universal_vs_pt_max": 2.2411346435546875e-05,
+    "late_2to6_latent_ort_max": 1.3470649719238281e-05,
+    "late_2to6_rgb_ort_max": 2.384185791015625e-06,
+    "apg_x0_universal_vs_pt_max": 2.9802322387695312e-05,
+    "apg_x0_latent_ort_max": 3.802776336669922e-05,
+    "apg_x0_rgb_ort_max": 5.7220458984375e-06,
+    "synergy_universal_vs_pt_max": 1.33514404296875e-05,
+    "synergy_latent_ort_max": 7.867813110351562e-06,
+    "synergy_rgb_ort_max": 1.2516975402832031e-06,
+    "s6_rgb_ort_b8_max": 7.748603820800781e-06,
+    "late_2to6_rgb_ort_b8_max": 2.384185791015625e-06,
+    "apg_x0_rgb_ort_b8_max": 5.7220458984375e-06,
+    "synergy_rgb_ort_b8_max": 1.2516975402832031e-06
+  },
+  "reports": {
+    "task6-pixel-vs-latent.pdf": {
+      "source_title": "题目 6 实验报告：像素空间扩散与潜空间扩散对比（配图版）.pdf",
+      "bytes": 805293,
+      "sha256": "64d41b99e9eca932f93724f89bb0888f81b4f77c625c90d8c338d7e4f4516ced"
+    },
+    "task7-latent-16-vs-8.pdf": {
+      "source_title": "题目 7 实验报告：16×16 与 8×8 潜空间对比（配图版）.pdf",
+      "bytes": 931141,
+      "sha256": "b21c736a64e8554710722a05429fb0fc5d1f8319547c75b45c9ebe4ed0bbd7f6"
+    },
+    "task8-conditional-cfg.pdf": {
+      "source_title": "题目 8 实验报告：CIFAR-10 类别条件生成与 CFG 分析（配图版）.pdf",
+      "bytes": 1137709,
+      "sha256": "5ade3e992a5ec9e8e5706f15aa78b4fcb35d687d851dec5532efdf9d40c22f99"
+    },
+    "task8-ext-cfg-shortcut.pdf": {
+      "source_title": "题目 8 拓展实验报告：强 CFG 评估反常的捷径拆解与去过曝采样探索（配图版）.pdf",
+      "bytes": 2101159,
+      "sha256": "8eea635d4fa7c2c738083215f4e9679660478d15f33252319617365f547969ed"
+    }
+  }
+}
